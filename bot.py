@@ -2,6 +2,7 @@ import os
 import time
 import random
 import requests
+import subprocess
 from requests.auth import HTTPBasicAuth
 from datetime import timedelta, timezone
 
@@ -36,7 +37,7 @@ YT_TAGS = ["#shorts", "#cartoon", "#animation"]
 def log(msg):
     print(f"[BOT] {msg}", flush=True)
 
-# ================= CAPTIONS =================
+# ================= CAPTION HELPERS =================
 def ai_subtitle():
     return f"{random.choice(BASE_CAPTIONS)} {random.choice(EMOJIS)}"
 
@@ -74,10 +75,11 @@ def get_videos():
             timeout=30
         )
         r.raise_for_status()
-        data = r.json()
 
+        data = r.json()
         videos.extend(data.get("resources", []))
         cursor = data.get("next_cursor")
+
         if not cursor:
             break
 
@@ -120,7 +122,6 @@ def upload_instagram(video_url):
                 break
             time.sleep(20)
         else:
-            log("IG processing timeout")
             return False
 
         pub = requests.post(
@@ -135,9 +136,6 @@ def upload_instagram(video_url):
             log("Instagram upload SUCCESS")
             return True
 
-        time.sleep(90)
-
-    log("Instagram upload FAILED")
     return False
 
 # ================= YOUTUBE =================
@@ -149,10 +147,7 @@ def upload_youtube(video_path, title):
     from google.oauth2.credentials import Credentials
 
     if not os.path.exists(TOKEN_FILE):
-        raise Exception(
-            "token.json missing. Run OAuth locally once. "
-            "Never run OAuth on GitHub Actions."
-        )
+        raise Exception("token.json missing. Run OAuth locally once.")
 
     creds = Credentials.from_authorized_user_file(
         TOKEN_FILE,
@@ -211,5 +206,15 @@ for v in videos:
         write_file(YT_LOG, url)
 
     break
+
+# ================= SAVE LOGS TO GITHUB =================
+log("Saving logs to GitHub...")
+
+subprocess.run(["git", "config", "user.name", "github-actions"])
+subprocess.run(["git", "config", "user.email", "actions@github.com"])
+
+subprocess.run(["git", "add", IG_LOG, YT_LOG])
+subprocess.run(["git", "commit", "-m", "update upload logs"], check=False)
+subprocess.run(["git", "push"], check=False)
 
 log("BOT FINISHED")
