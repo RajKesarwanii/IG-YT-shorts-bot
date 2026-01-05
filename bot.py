@@ -15,6 +15,7 @@ API_SECRET = os.getenv("API_SECRET")
 # ================= FILES =================
 IG_LOG = "uploaded_ig.txt"
 YT_LOG = "uploaded_yt.txt"
+TOKEN_FILE = "token.json"
 
 # ================= CAPTIONS =================
 BASE_CAPTIONS = [
@@ -25,11 +26,10 @@ BASE_CAPTIONS = [
 ]
 
 EMOJIS = ["😂", "💔", "😭", "💭", "😮‍💨", "🔥"]
-
 IG_TAGS = ["#reels", "#cartoon", "#animation", "#funny"]
 YT_TAGS = ["#shorts", "#cartoon", "#animation"]
 
-# ================= PRINT HELPER =================
+# ================= LOGGER =================
 def log(msg):
     print(f"[BOT] {msg}", flush=True)
 
@@ -84,6 +84,7 @@ def get_videos():
 # ================= INSTAGRAM =================
 def upload_instagram(video_url):
     log("Uploading to Instagram...")
+
     for attempt in range(3):
         r = requests.post(
             f"https://graph.facebook.com/v19.0/{IG_USER_ID}/media",
@@ -139,23 +140,21 @@ def upload_instagram(video_url):
 # ================= YOUTUBE =================
 def upload_youtube(video_path, title, retries=3):
     log("Uploading to YouTube...")
+
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
-    from google_auth_oauthlib.flow import InstalledAppFlow
     from google.oauth2.credentials import Credentials
 
     SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
 
-    if os.path.exists("token.json"):
-        creds = Credentials.from_authorized_user_file("token.json", SCOPES)
-    else:
-        flow = InstalledAppFlow.from_client_secrets_file(
-            "client_secret.json", SCOPES
+    # 🚨 CRITICAL FIX: NO OAUTH ON GITHUB
+    if not os.path.exists(TOKEN_FILE):
+        raise Exception(
+            "token.json missing. Run OAuth locally first. "
+            "Do NOT run OAuth on GitHub Actions."
         )
-        creds = flow.run_local_server(port=0)
-        with open("token.json", "w") as f:
-            f.write(creds.to_json())
 
+    creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
     youtube = build("youtube", "v3", credentials=creds)
 
     for attempt in range(retries):
@@ -210,7 +209,8 @@ for v in videos:
     if not yt_done:
         log("Downloading video for YouTube...")
         with open("video.mp4", "wb") as f:
-            f.write(requests.get(url).content)
+            f.write(requests.get(url, timeout=60).content)
+
         yt_done = upload_youtube("video.mp4", yt_caption())
 
     if ig_done:
