@@ -2,22 +2,18 @@ import os, time, random, subprocess, requests
 from requests.auth import HTTPBasicAuth
 from datetime import timedelta, timezone
 
-# ================= TIME =================
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# ================= ENV =================
 ACCESS_TOKEN = os.getenv("ACCESS_TOKEN")
 IG_USER_ID = os.getenv("IG_USER_ID")
 CLOUD_NAME = os.getenv("CLOUD_NAME")
 API_KEY = os.getenv("API_KEY")
 API_SECRET = os.getenv("API_SECRET")
 
-# ================= FILES =================
 IG_LOG = "uploaded_ig.txt"
 YT_LOG = "uploaded_yt.txt"
 TOKEN_FILE = "token.json"
 
-# ================= CAPTIONS =================
 BASE_CAPTIONS = [
     "Parents vs Dreams",
     "Middle class life be like",
@@ -29,11 +25,9 @@ EMOJIS = ["😂", "💔", "😭", "💭", "😮‍💨", "🔥"]
 IG_TAGS = ["#reels", "#cartoon", "#animation", "#funny"]
 YT_TAGS = ["#shorts", "#cartoon", "#animation"]
 
-# ================= LOGGER =================
 def log(msg):
     print(f"[BOT] {msg}", flush=True)
 
-# ================= CAPTION HELPERS =================
 def ai_subtitle():
     return f"{random.choice(BASE_CAPTIONS)} {random.choice(EMOJIS)}"
 
@@ -43,7 +37,6 @@ def ig_caption():
 def yt_caption():
     return f"{ai_subtitle()} {' '.join(YT_TAGS)}"
 
-# ================= FILE HELPERS =================
 def read_file(path):
     if not os.path.exists(path):
         return set()
@@ -54,11 +47,9 @@ def write_file(path, line):
     with open(path, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
-# ================= CLOUDINARY =================
 def get_videos():
     log("Fetching videos from Cloudinary...")
     videos, cursor = [], None
-
     while True:
         params = {"type": "upload", "max_results": 100}
         if cursor:
@@ -72,7 +63,6 @@ def get_videos():
         )
         r.raise_for_status()
         data = r.json()
-
         videos.extend(data.get("resources", []))
         cursor = data.get("next_cursor")
         if not cursor:
@@ -81,11 +71,9 @@ def get_videos():
     log(f"Total videos found: {len(videos)}")
     return videos
 
-# ================= INSTAGRAM =================
 def upload_instagram(video_url):
     log("Uploading to Instagram...")
-
-    for attempt in range(3):
+    for _ in range(3):
         r = requests.post(
             f"https://graph.facebook.com/v19.0/{IG_USER_ID}/media",
             data={
@@ -97,13 +85,10 @@ def upload_instagram(video_url):
         ).json()
 
         if "id" not in r:
-            log(f"IG upload failed (attempt {attempt+1})")
             time.sleep(60)
             continue
 
         creation_id = r["id"]
-        log("IG processing...")
-
         for _ in range(12):
             s = requests.get(
                 f"https://graph.facebook.com/v19.0/{creation_id}",
@@ -112,13 +97,9 @@ def upload_instagram(video_url):
                     "access_token": ACCESS_TOKEN
                 }
             ).json()
-
             if s.get("status_code") == "FINISHED":
                 break
             time.sleep(20)
-        else:
-            log("IG processing timeout")
-            return False
 
         pub = requests.post(
             f"https://graph.facebook.com/v19.0/{IG_USER_ID}/media_publish",
@@ -132,57 +113,42 @@ def upload_instagram(video_url):
             log("Instagram upload SUCCESS")
             return True
 
-        time.sleep(90)
-
-    log("Instagram upload FAILED")
     return False
 
-# ================= YOUTUBE =================
-def upload_youtube(video_path, title, retries=3):
+def upload_youtube(video_path, title):
     log("Uploading to YouTube...")
-
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
     from google.oauth2.credentials import Credentials
 
-    SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
-
-    # 🚨 CRITICAL FIX: NO OAUTH ON GITHUB
     if not os.path.exists(TOKEN_FILE):
-        raise Exception(
-            "token.json missing. Run OAuth locally first. "
-            "Do NOT run OAuth on GitHub Actions."
-        )
+        raise Exception("token.json missing – OAuth must be done locally")
 
-    creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
+    creds = Credentials.from_authorized_user_file(
+        TOKEN_FILE,
+        ["https://www.googleapis.com/auth/youtube.upload"]
+    )
+
     youtube = build("youtube", "v3", credentials=creds)
 
-    for attempt in range(retries):
-        try:
-            request = youtube.videos().insert(
-                part="snippet,status",
-                body={
-                    "snippet": {
-                        "title": title[:100],
-                        "description": "#shorts",
-                        "tags": ["shorts", "cartoon", "animation"],
-                        "categoryId": "23"
-                    },
-                    "status": {"privacyStatus": "public"}
-                },
-                media_body=MediaFileUpload(video_path, resumable=True)
-            )
-            request.execute()
-            log("YouTube upload SUCCESS")
-            return True
-        except Exception as e:
-            log(f"YouTube error (attempt {attempt+1}): {e}")
-            time.sleep(30)
+    request = youtube.videos().insert(
+        part="snippet,status",
+        body={
+            "snippet": {
+                "title": title[:100],
+                "description": "#shorts",
+                "tags": ["shorts", "cartoon", "animation"],
+                "categoryId": "23"
+            },
+            "status": {"privacyStatus": "public"}
+        },
+        media_body=MediaFileUpload(video_path, resumable=True)
+    )
 
-    log("YouTube upload FAILED")
-    return False
+    request.execute()
+    log("YouTube upload SUCCESS")
+    return True
 
-# ================= MAIN =================
 log("BOT STARTED")
 
 ig_uploaded = read_file(IG_LOG)
@@ -194,42 +160,22 @@ for v in videos:
     url = v.get("secure_url")
     if not url:
         continue
-
     if url in ig_uploaded and url in yt_uploaded:
         continue
 
-    log("Selected new video")
+    ig_done = upload_instagram(url)
 
-    ig_done = url in ig_uploaded
-    yt_done = url in yt_uploaded
+    log("Downloading video for YouTube...")
+    with open("video.mp4", "wb") as f:
+        f.write(requests.get(url).content)
 
-    if not ig_done:
-        ig_done = upload_instagram(url)
-
-    if not yt_done:
-        log("Downloading video for YouTube...")
-        with open("video.mp4", "wb") as f:
-            f.write(requests.get(url, timeout=60).content)
-
-        yt_done = upload_youtube("video.mp4", yt_caption())
+    yt_done = upload_youtube("video.mp4", yt_caption())
 
     if ig_done:
         write_file(IG_LOG, url)
-        log("IG log updated")
-
     if yt_done:
         write_file(YT_LOG, url)
-        log("YT log updated")
-
-    if ig_done and yt_done:
-        log("Video fully processed")
-    else:
-        log("Partial failure – will retry next run")
 
     break
-
-subprocess.run(["git", "add", IG_LOG, YT_LOG])
-subprocess.run(["git", "commit", "-m", "update upload logs"], check=False)
-subprocess.run(["git", "push"], check=False)
 
 log("BOT FINISHED")
